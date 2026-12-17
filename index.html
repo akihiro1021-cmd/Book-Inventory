@@ -96,6 +96,18 @@
     padding:5px 13px;font-size:.85rem;min-height:2.25rem;
   }
   .chip[aria-pressed="true"]{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:700}
+  /* スマホ幅では状況の5ボタン（抜け巻含む）が1行に収まるよう余白と文字を詰める */
+  @media (max-width:560px){
+    .chips{gap:5px}
+    .chip{padding:5px 9px;font-size:.82rem}
+    #statusChips{flex-wrap:nowrap}
+    #statusChips .group-label{flex:none}
+    #statusChips .chip{flex:0 1 auto;min-width:0;white-space:nowrap}
+  }
+  @media (max-width:359px){
+    .chips{gap:4px}
+    .chip{padding:5px 6px;font-size:.78rem}
+  }
   .sort-row{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--dim);flex-wrap:wrap}
   .sort-row select{
     border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);
@@ -298,7 +310,7 @@
 
   <div id="installRoot"></div>
 
-  <footer>蔵書Dai調 Ver.2.1　製作者：M_ORIHIKA</footer>
+  <footer>蔵書Dai調 Ver.2.2　製作者：M_ORIHIKA</footer>
 </div>
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>

@@ -114,6 +114,11 @@
   }
   .badge.ongoing{color:var(--teal);border-color:var(--teal);background:var(--teal-soft)}
   .badge.completed{color:var(--gold);border-color:var(--gold);background:var(--gold-soft)}
+  .missing-line{
+    margin-top:6px;font-size:.85rem;font-weight:700;color:var(--accent);
+    background:var(--accent-soft);border-radius:8px;padding:5px 9px;
+    line-height:1.5;overflow-wrap:anywhere;
+  }
   .badge.paper{color:var(--dim)}
   .badge.digital{color:var(--teal);border-color:var(--teal);background:var(--teal-soft)}
   .watch-btn{
@@ -293,7 +298,7 @@
 
   <div id="installRoot"></div>
 
-  <footer>蔵書Dai調 Ver.2.0　製作者：M_ORIHIKA</footer>
+  <footer>蔵書Dai調 Ver.2.1　製作者：M_ORIHIKA</footer>
 </div>
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>
@@ -493,6 +498,76 @@ function deriveTitle(latestTitle, seriesName, n){
   return seriesName + " " + n;
 }
 
+/* ---------- 抜け巻判定 ----------
+   巻タイトルから巻数を取り出す。シリーズ名と共通する先頭部分
+   （「MAJOR 2nd」「3×3EYES」などタイトル内の数字を含む）を除いた上で、
+   最初に現れる「巻数らしい数字」を採用する。副題中の数字
+   （「感情100%の巻」「第2の覚醒」「ベビーER編 1」など）は、
+   巻数の後ろにあるため拾わない。0巻・小数巻（10.5巻）などの
+   番外巻は、通常巻を埋めたことにはしない。 */
+function normalizeForVolume(s){
+  var t = foldKana(s);
+  var out = "";
+  for (var i = 0; i < t.length; i++){
+    var c = t[i];
+    if (/[0-9a-z%]/.test(c) || /[ぁ-ん一-龥々ー]/.test(c)) out += c;
+    else if (c === "." && i > 0 && /[0-9]/.test(t[i - 1]) &&
+             i + 1 < t.length && /[0-9]/.test(t[i + 1])) out += c;
+    else out += "|";
+  }
+  return out.replace(/\|+/g, "|").replace(/^\||\|$/g, "");
+}
+function extractVolumeNumber(seriesName, title){
+  var nn = normalizeForVolume(seriesName);
+  var nt = normalizeForVolume(title);
+  var l = 0;
+  while (l < nn.length && l < nt.length && nn[l] === nt[l]) l++;
+  var rest = nt.slice(l);
+  var weak = null; /* 「第5部」のように、それしか数字がない場合の予備 */
+  var re = /[0-9]+/g, m;
+  while ((m = re.exec(rest)) !== null){
+    var v = parseInt(m[0], 10);
+    var i = m.index, j = i + m[0].length;
+    var prev = i > 0 ? rest[i - 1] : "";
+    var nxt = j < rest.length ? rest[j] : "";
+    var prevNs = rest.slice(0, i).replace(/\|+$/, "").slice(-1);
+    var nxtNs = rest.slice(j).replace(/^\|+/, "").charAt(0);
+    if (v === 0 || v >= 1000) continue;              /* 0巻・年号など */
+    if (prev === "." || nxt === ".") continue;        /* 10.5巻など */
+    if (nxtNs === "%") continue;                      /* 100%など */
+    if (/[a-z]/.test(nxt)) continue;                  /* 2nd・3EYESなど */
+    if (/[a-z]/.test(prev) &&
+        rest.slice(Math.max(0, i - 3), i) !== "vol") continue;
+    if (prevNs === "第" && nxtNs !== "巻" && nxtNs !== "集"){
+      if (weak === null && nxtNs &&
+          "部編章期".indexOf(nxtNs) !== -1) weak = v;
+      continue;                                       /* 第2の覚醒など */
+    }
+    if (nxt && "年月日時分秒話歳円万億".indexOf(nxt) !== -1) continue;
+    return v;
+  }
+  return weak;
+}
+function missingVolumes(s){
+  var owned = {}, max = 0;
+  s.volumes.forEach(function(v){
+    var n = extractVolumeNumber(s.name, v.title);
+    if (n != null){ owned[n] = true; if (n > max) max = n; }
+  });
+  var missing = [];
+  for (var n = 1; n <= max; n++) if (!owned[n]) missing.push(n);
+  return missing;
+}
+function formatMissingVolumes(missing){
+  var parts = [], start = missing[0], prev = missing[0];
+  for (var i = 1; i <= missing.length; i++){
+    if (i < missing.length && missing[i] === prev + 1){ prev = missing[i]; continue; }
+    parts.push(start === prev ? start + "巻" : start + "〜" + prev + "巻");
+    start = prev = missing[i];
+  }
+  return parts.join("、");
+}
+
 /* ---------- 検索・絞り込み・並び替え ---------- */
 function foldKana(s){
   return String(s || "")
@@ -503,7 +578,9 @@ function foldKana(s){
 function visibleSeries(){
   var q = foldKana(state.query.trim());
   var list = state.data.series.filter(function(s){
-    if (state.statusFilter !== "all" && s.status !== state.statusFilter) return false;
+    if (state.statusFilter === "missing"){
+      if (!missingVolumes(s).length) return false;
+    } else if (state.statusFilter !== "all" && s.status !== state.statusFilter) return false;
     if (state.watchFilter === "on" && !s.watch) return false;
     if (state.watchFilter === "off" && s.watch) return false;
     if (state.mediumFilter !== "all" &&
@@ -556,7 +633,7 @@ function chipGroup(el, label, options, current, attr){
 }
 function renderChips(){
   chipGroup($("#statusChips"), "状況",
-    [["all","すべて"],["ongoing","連載中"],["completed","完結"],["unknown","不明"]],
+    [["all","すべて"],["ongoing","連載中"],["completed","完結"],["unknown","不明"],["missing","抜け巻"]],
     state.statusFilter, "status-filter");
   chipGroup($("#watchChips"), "ウォッチ",
     [["all","すべて"],["on","ウォッチ中"],["off","対象外"]],
@@ -601,7 +678,7 @@ function detailHtml(s){
   }
   return html + '</div>';
 }
-function seriesHtml(s){
+function seriesHtml(s, missing){
   var paper = 0, digital = 0;
   s.volumes.forEach(function(v){ if (v.medium === "digital") digital++; else paper++; });
   var meta = '<span class="badge ' + s.status + '">' + STATUS_LABEL[s.status] + '</span>';
@@ -620,6 +697,10 @@ function seriesHtml(s){
         '" aria-expanded="' + open + '">' +
         '<div class="series-name">' + esc(s.name) + '</div>' +
         '<div class="series-meta">' + meta + '</div>' +
+        (missing && missing.length
+          ? '<div class="missing-line">抜け ' + missing.length + '冊：' +
+            esc(formatMissingVolumes(missing)) + '</div>'
+          : '') +
       '</button>' + ICON_CHEV +
       '<button type="button" class="watch-btn" data-action="watch" data-series="' + s.id +
         '" aria-pressed="' + !!s.watch + '" aria-label="' + esc(s.name) +
@@ -654,6 +735,29 @@ function renderList(){
     return;
   }
   var list = visibleSeries();
+  if (state.statusFilter === "missing"){
+    if (!list.length){
+      var anyMissing = state.data.series.some(function(s){
+        return missingVolumes(s).length > 0;
+      });
+      $("#resultCount").textContent = "";
+      root.innerHTML = anyMissing
+        ? '<p class="no-hit">条件に合うシリーズがありません。</p>'
+        : '<div class="empty"><h2>抜け巻はありません</h2>' +
+          '<p>全シリーズ、巻数がそろっています。</p></div>';
+      return;
+    }
+    var totalMissing = 0;
+    var items = list.map(function(s){
+      var m = missingVolumes(s);
+      totalMissing += m.length;
+      return seriesHtml(s, m);
+    });
+    $("#resultCount").textContent =
+      "抜け巻のあるシリーズを " + list.length + "件表示中（抜け合計 " + totalMissing + "冊）";
+    root.innerHTML = '<ul class="series">' + items.join("") + '</ul>';
+    return;
+  }
   $("#resultCount").textContent = list.length + " シリーズを表示中（全 " + state.data.series.length + "）";
   if (!list.length){
     root.innerHTML = '<p class="no-hit">条件に合うシリーズがありません。<br>ウォッチ中のもの以外は、ウォッチの絞り込みを「すべて」にして検索してください。</p>';
@@ -1631,7 +1735,14 @@ function handleInstallClick(){
 document.addEventListener("click", function(ev){
   var chip = ev.target.closest("[data-status-filter],[data-watch-filter],[data-medium-filter]");
   if (chip){
-    if (chip.hasAttribute("data-status-filter")) state.statusFilter = chip.getAttribute("data-status-filter");
+    if (chip.hasAttribute("data-status-filter")){
+      state.statusFilter = chip.getAttribute("data-status-filter");
+      /* 抜け巻はシリーズ問わず一覧にするため、他の絞り込みを外す */
+      if (state.statusFilter === "missing"){
+        state.watchFilter = "all";
+        state.mediumFilter = "all";
+      }
+    }
     if (chip.hasAttribute("data-watch-filter")) state.watchFilter = chip.getAttribute("data-watch-filter");
     if (chip.hasAttribute("data-medium-filter")) state.mediumFilter = chip.getAttribute("data-medium-filter");
     render();

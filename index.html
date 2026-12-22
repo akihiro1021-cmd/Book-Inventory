@@ -159,10 +159,16 @@
   }
   .vol-num{font-weight:800;font-size:1.05rem;min-width:2.2rem;text-align:center;color:var(--accent);font-variant-numeric:tabular-nums;padding-top:1px}
   .vol-body{flex:1;min-width:0}
-  .vol-title{font-size:.92rem;line-height:1.4;overflow-wrap:anywhere}
+  .vol-title{display:block;font-size:.92rem;line-height:1.4;overflow-wrap:anywhere}
   .vol-meta{color:var(--dim);font-size:.78rem;margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   .vol-del{flex:none;border:none;background:none;color:var(--dim);width:2.25rem;height:2.25rem;border-radius:8px;display:flex;align-items:center;justify-content:center}
   .vol-del:hover{color:var(--accent)}
+  .vol-main{flex:1;min-width:0;display:flex;gap:10px;align-items:flex-start;text-align:left;background:none;border:none;padding:0;color:inherit}
+  .vol-main:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+  .detail-meta{color:var(--dim);font-size:.85rem;margin:0 0 10px;line-height:1.6;overflow-wrap:anywhere}
+  .detail-meta b{color:var(--text);font-weight:700}
+  .vol-hint{color:var(--dim);font-size:.75rem;margin:0 0 6px;line-height:1.6}
+  .form-hint{color:var(--dim);font-size:.75rem;margin:-4px 0 14px calc(1.3rem + 10px);line-height:1.6}
   .empty{
     margin-top:22px;background:var(--surface);border:1px dashed var(--border);
     border-radius:14px;padding:26px 20px;text-align:center;
@@ -273,7 +279,7 @@
     <div class="search-row">
       <div class="search-box">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="search" type="search" placeholder="シリーズ名・作者で検索" aria-label="シリーズ名・作者で検索" autocomplete="off" />
+        <input id="search" type="search" placeholder="シリーズ名・作者・レーベルで検索" aria-label="シリーズ名・作者・レーベルで検索" autocomplete="off" />
       </div>
       <button class="btn primary" id="addSeriesBtn" type="button">＋ シリーズ追加</button>
     </div>
@@ -310,7 +316,7 @@
 
   <div id="installRoot"></div>
 
-  <footer>蔵書Dai調 Ver.2.2　製作者：M_ORIHIKA</footer>
+  <footer>蔵書Dai調 Ver.2.3　製作者：M_ORIHIKA</footer>
 </div>
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>
@@ -379,32 +385,60 @@ function normMedium(v){
   return "paper";
 }
 function str(v){ return v == null ? "" : String(v); }
+/* 空白の有無だけ違う表記（「しげの 秀一」と「しげの秀一」）は同じものとして扱う */
+function sameText(a, b){
+  return str(a).replace(/[\s　]+/g, "") === str(b).replace(/[\s　]+/g, "");
+}
+/* 旧データ（シリーズにレーベルがない）では、各巻で一番多いレーベルを
+   シリーズ共通のレーベルとして扱う。違う巻はそのまま表示に残る。 */
+function commonLabel(vols){
+  var counts = {}, best = "", bestCount = 0;
+  vols.forEach(function(v){
+    var label = str(v && v.label).trim();
+    if (!label) return;
+    counts[label] = (counts[label] || 0) + 1;
+    if (counts[label] > bestCount){ best = label; bestCount = counts[label]; }
+  });
+  return best;
+}
+/* インポートJSON由来のIDは属性にそのまま入るため、安全な形でなければ振り直す */
+function safeId(v, seen){
+  var id = str(v).trim();
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id) || seen[id]) id = uid();
+  seen[id] = true;
+  return id;
+}
 function normalizeData(raw){
   var list = null;
   if (raw && Array.isArray(raw.series)) list = raw.series;
   else if (Array.isArray(raw)) list = raw;
   if (!list) return null;
+  var seenSeriesIds = {};
   var series = list.map(function(s){
     s = s || {};
     var vols = Array.isArray(s.volumes) ? s.volumes : [];
+    var seenVolumeIds = {};
+    var volumes = vols.map(function(v){
+      v = v || {};
+      return {
+        id: safeId(v.id, seenVolumeIds),
+        title: str(v.title).trim(),
+        label: str(v.label).trim(),
+        releaseDate: str(v.releaseDate).trim(),
+        code: str(v.code).trim(),
+        medium: normMedium(v.medium),
+        author: str(v.author).trim()
+      };
+    });
     return {
-      id: str(s.id) || uid(),
+      id: safeId(s.id, seenSeriesIds),
       name: str(s.name).trim(),
       author: str(s.author).trim(),
+      /* label が無い旧データだけ各巻から推定する。空文字で保存された場合は空のまま */
+      label: s.label == null ? commonLabel(volumes) : str(s.label).trim(),
       status: normStatus(s.status),
       watch: !!s.watch,
-      volumes: vols.map(function(v){
-        v = v || {};
-        return {
-          id: str(v.id) || uid(),
-          title: str(v.title).trim(),
-          label: str(v.label).trim(),
-          releaseDate: str(v.releaseDate).trim(),
-          code: str(v.code).trim(),
-          medium: normMedium(v.medium),
-          author: str(v.author).trim()
-        };
-      })
+      volumes: volumes
     };
   }).filter(function(s){ return s.name !== ""; });
   return { series: series };
@@ -413,7 +447,7 @@ function exportData(){
   return {
     series: state.data.series.map(function(s){
       return {
-        name: s.name, author: s.author, status: s.status, watch: !!s.watch,
+        name: s.name, author: s.author, label: s.label || "", status: s.status, watch: !!s.watch,
         volumes: sortedVolumes(s).map(function(v){
           return {
             title: v.title, label: v.label, releaseDate: v.releaseDate,
@@ -597,7 +631,8 @@ function visibleSeries(){
     if (state.watchFilter === "off" && s.watch) return false;
     if (state.mediumFilter !== "all" &&
         !s.volumes.some(function(v){ return v.medium === state.mediumFilter; })) return false;
-    if (q && foldKana(s.name).indexOf(q) === -1 && foldKana(s.author).indexOf(q) === -1) return false;
+    if (q && foldKana(s.name).indexOf(q) === -1 && foldKana(s.author).indexOf(q) === -1 &&
+        foldKana(s.label).indexOf(q) === -1) return false;
     return true;
   });
   list.sort(function(a, b){
@@ -657,34 +692,42 @@ function renderChips(){
 function volumeHtml(s, v){
   var n = volumeNumber(v.title);
   var meta = '<span class="badge ' + v.medium + '">' + MEDIUM_LABEL[v.medium] + '</span>';
-  if (v.label) meta += '<span>' + esc(v.label) + '</span>';
+  /* 作者・レーベルはシリーズ共通の値と違う巻だけ表示する */
+  if (v.label && !sameText(v.label, s.label)) meta += '<span>' + esc(v.label) + '</span>';
+  if (v.author && !sameText(v.author, s.author)) meta += '<span>' + esc(v.author) + '</span>';
   if (v.releaseDate) meta += '<span>' + esc(fmtDate(v.releaseDate)) + ' 発売</span>';
-  if (v.author && v.author !== s.author) meta += '<span>' + esc(v.author) + '</span>';
   if (v.code) meta += '<span>' + esc(v.code) + '</span>';
   return '<li class="volume">' +
-    '<div class="vol-num">' + (n != null ? n : "—") + '</div>' +
-    '<div class="vol-body"><div class="vol-title">' + esc(v.title) + '</div>' +
-    '<div class="vol-meta">' + meta + '</div></div>' +
+    '<button type="button" class="vol-main" data-action="edit-volume" data-series="' + s.id +
+      '" data-volume="' + v.id + '" aria-label="' + esc(v.title) + ' を編集">' +
+    '<span class="vol-num">' + (n != null ? n : "—") + '</span>' +
+    '<span class="vol-body"><span class="vol-title">' + esc(v.title) + '</span>' +
+    '<span class="vol-meta">' + meta + '</span></span></button>' +
     '<button type="button" class="vol-del" data-action="delete-volume" data-series="' + s.id +
       '" data-volume="' + v.id + '" aria-label="' + esc(v.title) + ' を削除">' + ICON_TRASH + '</button>' +
     '</li>';
 }
 function detailHtml(s){
   var vols = sortedVolumes(s);
+  var common = [];
+  if (s.author) common.push('作者 <b>' + esc(s.author) + '</b>');
+  if (s.label) common.push('出版社／レーベル <b>' + esc(s.label) + '</b>');
   var html = '<div class="detail">' +
     '<div class="detail-actions">' +
       '<button type="button" class="btn small" data-action="edit-series" data-series="' + s.id + '">シリーズを編集</button>' +
       '<button type="button" class="btn small danger" data-action="delete-series" data-series="' + s.id + '">シリーズを削除</button>' +
     '</div>' +
+    (common.length ? '<p class="detail-meta">' + common.join('　') + '</p>' : '') +
     '<form class="quick-add" data-quick-add="' + s.id + '">' +
       '<label for="quick-' + s.id + '">巻数だけで追加</label>' +
       '<input type="number" id="quick-' + s.id + '" min="1" max="9999" inputmode="numeric" value="' +
         suggestNextNumber(s) + '" aria-label="' + esc(s.name) + ' に追加する巻数" />' +
       '<button type="submit" class="btn primary small">追加</button>' +
-      '<span class="hint">タイトル・作者・レーベル・媒体は最新巻に倣います。発売日・コードは空欄で登録されます。</span>' +
+      '<span class="hint">タイトル・媒体は最新巻に、作者・レーベルはシリーズ設定に倣います。発売日・コードは空欄で登録されます。</span>' +
     '</form>';
   if (vols.length){
-    html += '<ul class="volumes">' + vols.map(function(v){ return volumeHtml(s, v); }).join("") + '</ul>';
+    html += '<p class="vol-hint">各巻をタップすると、その巻だけ編集できます。作者・レーベルはシリーズと違う巻だけ表示されます。</p>' +
+      '<ul class="volumes">' + vols.map(function(v){ return volumeHtml(s, v); }).join("") + '</ul>';
   } else {
     html += '<p class="no-hit">まだ巻が登録されていません。上の「巻数だけで追加」から登録できます。</p>';
   }
@@ -816,7 +859,7 @@ function askModal(title, body, okLabel, onOk){
 /* ---------- シリーズ追加・編集 ---------- */
 function seriesFormHtml(s){
   var isNew = !s;
-  s = s || { name:"", author:"", status:"unknown", watch:false };
+  s = s || { name:"", author:"", label:"", status:"unknown", watch:false, volumes:[] };
   var statusOptions = ["unknown","ongoing","completed"].map(function(k){
     return '<option value="' + k + '"' + (s.status === k ? ' selected' : '') + '>' +
       STATUS_LABEL[k] + '</option>';
@@ -827,10 +870,18 @@ function seriesFormHtml(s){
       '<input type="text" id="f-name" value="' + esc(s.name) + '" autocomplete="off" /></div>' +
     '<div class="field"><label for="f-author">作者</label>' +
       '<input type="text" id="f-author" value="' + esc(s.author) + '" autocomplete="off" /></div>' +
+    '<div class="field"><label for="f-label">出版社／レーベル</label>' +
+      '<input type="text" id="f-label" value="' + esc(s.label || "") + '" autocomplete="off" />' +
+      '<p class="hint">シリーズ共通の値です。各巻の表示では、ここに書いた作者・レーベルと違う巻だけ個別に表示されます。</p></div>' +
     '<div class="field"><label for="f-status">連載状況</label>' +
       '<select id="f-status">' + statusOptions + '</select></div>' +
     '<label class="check-row"><input type="checkbox" id="f-watch"' + (s.watch ? ' checked' : '') +
       ' /><span>新刊ウォッチ対象にする</span></label>';
+  if (!isNew && s.volumes && s.volumes.length){
+    html += '<label class="check-row"><input type="checkbox" id="f-apply-all" />' +
+      '<span>全巻（' + s.volumes.length + '冊）の作者・出版社／レーベルもこの値にそろえる（上書き）</span></label>' +
+      '<p class="form-hint">チェックすると、表記が違っている巻も含めて全巻がこの値にそろいます。チェックしないとシリーズ共通の値だけが変わり、レーベルや作者が途中で変わる巻はそのまま表示されます。</p>';
+  }
   if (isNew){
     html += '<div class="field"><label for="f-first-num">最初の巻の巻数（任意）</label>' +
       '<input type="number" id="f-first-num" min="1" max="9999" inputmode="numeric" placeholder="例：1" />' +
@@ -863,20 +914,26 @@ function openSeriesForm(s){
     var name = $("#f-name").value.trim();
     if (!name){ toast("シリーズ名を入力してください"); $("#f-name").focus(); return; }
     var author = $("#f-author").value.trim();
+    var label = $("#f-label").value.trim();
     var status = $("#f-status").value;
     var watch = $("#f-watch").checked;
     if (s){
-      s.name = name; s.author = author; s.status = status; s.watch = watch;
+      s.name = name; s.author = author; s.label = label; s.status = status; s.watch = watch;
+      var applyAll = $("#f-apply-all");
+      var applied = !!(applyAll && applyAll.checked && s.volumes.length);
+      if (applied){
+        s.volumes.forEach(function(v){ v.author = author; v.label = label; });
+      }
       save(); closeModal(); render();
-      toast("保存しました");
+      toast(applied ? "保存しました（全巻の作者・レーベルもそろえました）" : "保存しました");
     } else {
-      var created = { id: uid(), name: name, author: author, status: status, watch: watch, volumes: [] };
+      var created = { id: uid(), name: name, author: author, label: label, status: status, watch: watch, volumes: [] };
       var numRaw = $("#f-first-num").value.trim();
       if (numRaw !== ""){
         var n = parseInt(numRaw, 10);
         if (!isFinite(n) || n < 1){ toast("巻数は1以上の数字で入力してください"); return; }
         created.volumes.push({
-          id: uid(), title: name + " " + n, label: "", releaseDate: "",
+          id: uid(), title: name + " " + n, label: label, releaseDate: "",
           code: "", medium: pickedMedium, author: author
         });
       }
@@ -899,16 +956,102 @@ function quickAdd(s, n){
   s.volumes.push({
     id: uid(),
     title: title,
-    label: latest ? latest.label : "",
+    label: s.label || (latest ? latest.label : ""),
     releaseDate: "",
     code: "",
     medium: latest ? latest.medium : "paper",
-    author: latest ? latest.author : s.author
+    author: s.author || (latest ? latest.author : "")
   });
   save(); render();
   toast("「" + title + "」を追加しました");
 }
 
+
+/* ---------- 巻の編集（各巻タップ） ---------- */
+function normalizeDateInput(raw){
+  var m = /^(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?$/.exec(raw);
+  if (!m) return null;
+  var out = m[1];
+  if (m[2] != null){
+    var month = Number(m[2]);
+    if (month < 1 || month > 12) return null;
+    out += "-" + String(month).padStart(2, "0");
+    if (m[3] != null){
+      var day = Number(m[3]);
+      if (day < 1 || day > 31) return null;
+      out += "-" + String(day).padStart(2, "0");
+    }
+  }
+  return out;
+}
+function openVolumeForm(s, v){
+  var common = [];
+  if (s.author) common.push("作者「" + esc(s.author) + "」");
+  if (s.label) common.push("出版社／レーベル「" + esc(s.label) + "」");
+  showModal(
+    '<h3>巻を編集</h3>' +
+    '<form id="volumeForm">' +
+    '<div class="field"><label for="v-title">タイトル</label>' +
+      '<input type="text" id="v-title" value="' + esc(v.title) + '" autocomplete="off" /></div>' +
+    '<div class="field"><label for="v-author">作者</label>' +
+      '<input type="text" id="v-author" value="' + esc(v.author) + '" autocomplete="off" /></div>' +
+    '<div class="field"><label for="v-label">出版社／レーベル</label>' +
+      '<input type="text" id="v-label" value="' + esc(v.label) + '" autocomplete="off" />' +
+      (common.length
+        ? '<p class="hint">シリーズ共通は' + common.join("・") +
+          'です。同じ場合は巻の表示には出ず、違う場合だけ表示されます。</p>'
+        : '<p class="hint">シリーズ共通の作者・レーベルは「シリーズを編集」で設定できます。</p>') +
+      '</div>' +
+    '<div class="field"><label>媒体</label><div class="radio-row">' +
+      '<button type="button" class="chip" data-volume-medium-pick="paper" aria-pressed="' +
+        (v.medium !== "digital") + '">紙</button>' +
+      '<button type="button" class="chip" data-volume-medium-pick="digital" aria-pressed="' +
+        (v.medium === "digital") + '">電子</button>' +
+    '</div></div>' +
+    '<div class="two-col">' +
+    '<div class="field"><label for="v-date">発売日</label>' +
+      '<input type="text" id="v-date" inputmode="numeric" value="' + esc(v.releaseDate) +
+      '" placeholder="2026-12-04" autocomplete="off" />' +
+      '<p class="hint">年月だけ（2026-12）でも大丈夫です。</p></div>' +
+    '<div class="field"><label for="v-code">コード（ISBNなど）</label>' +
+      '<input type="text" id="v-code" inputmode="numeric" value="' + esc(v.code) +
+      '" placeholder="978…" autocomplete="off" /></div>' +
+    '</div>' +
+    '<div class="modal-actions">' +
+      '<button type="button" class="btn" data-action="close-modal">キャンセル</button>' +
+      '<button type="submit" class="btn primary">保存する</button>' +
+    '</div></form>');
+  var pickedMedium = v.medium === "digital" ? "digital" : "paper";
+  var pickBtns = document.querySelectorAll("[data-volume-medium-pick]");
+  pickBtns.forEach(function(b){
+    b.addEventListener("click", function(){
+      pickedMedium = b.getAttribute("data-volume-medium-pick");
+      pickBtns.forEach(function(x){
+        x.setAttribute("aria-pressed", String(x === b));
+      });
+    });
+  });
+  $("#volumeForm").addEventListener("submit", function(ev){
+    ev.preventDefault();
+    var title = $("#v-title").value.trim();
+    if (!title){ toast("タイトルを入力してください"); $("#v-title").focus(); return; }
+    var dateRaw = $("#v-date").value.trim();
+    var date = dateRaw === "" ? "" : normalizeDateInput(dateRaw);
+    if (date === null){
+      toast("発売日は 2026-12-04 の形で入力してください");
+      $("#v-date").focus();
+      return;
+    }
+    v.title = title;
+    v.author = $("#v-author").value.trim();
+    v.label = $("#v-label").value.trim();
+    v.medium = pickedMedium;
+    v.releaseDate = date;
+    v.code = $("#v-code").value.trim().replace(/[\s　]+/g, "");
+    save(); closeModal(); render();
+    toast("「" + title + "」を保存しました");
+  });
+}
 
 /* ---------- バーコードで追加（ISBN照会） ----------
 読み取りは端末内（BarcodeDetector／自前EAN-13デコーダ）。
@@ -1525,12 +1668,20 @@ function openBookConfirm(book){
       var target = (matched &&!forceNew)? matched: null;
       var isNew =!target;
       if (isNew){
-        target = { id: uid(), name: name, author: author, status: "unknown",
+        target = { id: uid(), name: name, author: author, label: label, status: "unknown",
           watch: $("#bc-watch").checked, volumes: []};
         state.data.series.push(target);
-      } else if (!target.author && author){
-        target.author = author;
+      } else {
+        if (!target.author && author) target.author = author;
+        if (!target.label && label) target.label = label;
       }
+      /* 空白の有無だけ違う表記はシリーズ共通の書き方にそろえる */
+      var volAuthor = author
+        ? (target.author && sameText(author, target.author) ? target.author : author)
+        : (target.author || "");
+      var volLabel = label
+        ? (target.label && sameText(label, target.label) ? target.label : label)
+        : (target.label || "");
       var volTitle;
       var latestExisting = latestVolume(target);
       if (!isNew && num != null && latestExisting){
@@ -1546,8 +1697,8 @@ function openBookConfirm(book){
         volTitle = book.title || target.name;
       }
       target.volumes.push({
-          id: uid(), title: volTitle, label: label, releaseDate: date,
-          code: book.isbn, medium: "paper", author: author
+          id: uid(), title: volTitle, label: volLabel, releaseDate: date,
+          code: book.isbn, medium: "paper", author: volAuthor
         });
       state.expandedId = target.id;
       state.query = ""; $("#search").value = "";
@@ -1594,7 +1745,7 @@ function doImportFile(file){
     var normalized = normalizeData(parsed);
     if (!normalized){
       showModal('<h3>インポートできませんでした</h3>' +
-        '<p>形式が合っていません。<code>{series:[{name, author, status, watch, volumes:[…]}]}</code> の形のJSONを選んでください。</p>' +
+        '<p>形式が合っていません。<code>{series:[{name, author, label, status, watch, volumes:[…]}]}</code> の形のJSONを選んでください。</p>' +
         '<div class="modal-actions"><button type="button" class="btn primary" data-action="close-modal">わかった</button></div>');
       return;
     }
@@ -1798,6 +1949,15 @@ document.addEventListener("click", function(ev){
         save(); render();
         toast("「" + ds.name + "」を削除しました");
       });
+    return;
+  }
+  if (action === "edit-volume"){
+    var evs = findSeries(seriesId);
+    if (!evs) return;
+    var evVolId = el.getAttribute("data-volume");
+    var evVol = null;
+    evs.volumes.forEach(function(v){ if (v.id === evVolId) evVol = v; });
+    if (evVol) openVolumeForm(evs, evVol);
     return;
   }
   if (action === "delete-volume"){

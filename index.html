@@ -316,7 +316,7 @@
 
   <div id="installRoot"></div>
 
-  <footer>蔵書Dai調 Ver.2.3　製作者：M_ORIHIKA</footer>
+  <footer>蔵書Dai調 Ver.2.4　製作者：M_ORIHIKA</footer>
 </div>
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>
@@ -424,7 +424,7 @@ function normalizeData(raw){
         id: safeId(v.id, seenVolumeIds),
         title: str(v.title).trim(),
         label: str(v.label).trim(),
-        releaseDate: str(v.releaseDate).trim(),
+        releaseDate: canonicalReleaseDate(v.releaseDate),
         code: str(v.code).trim(),
         medium: normMedium(v.medium),
         author: str(v.author).trim()
@@ -968,8 +968,16 @@ function quickAdd(s, n){
 
 
 /* ---------- 巻の編集（各巻タップ） ---------- */
+/* 発売日の入力を受け付ける形: 2026-11-06 / 2026/11/06 / 2026-11 / 2026/11 / 2026
+   （全角の数字・－・／、2026年11月6日、区切りなし20261106も可）
+   保存形式は従来どおり YYYY-MM-DD / YYYY-MM / YYYY にそろえる。不正なら null */
 function normalizeDateInput(raw){
-  var m = /^(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?$/.exec(raw);
+  var s = digitsToHalf(String(raw == null ? "" : raw).trim())
+    .replace(/[－―–—ー]/g, "-").replace(/[／.．]/g, "/").replace(/\s+/g, "");
+  var m = /^(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?$/.exec(s) ||
+    /^(\d{4})年(\d{1,2})月(?:(\d{1,2})日)?$/.exec(s) ||
+    /^(\d{4})(\d{2})(\d{2})$/.exec(s) ||
+    /^(\d{4})(\d{2})$/.exec(s);
   if (!m) return null;
   var out = m[1];
   if (m[2] != null){
@@ -983,6 +991,13 @@ function normalizeDateInput(raw){
     }
   }
   return out;
+}
+/* 保存済み・インポートされた発売日を既存形式へそろえる。読めない値はそのまま残す */
+function canonicalReleaseDate(raw){
+  var d = str(raw).trim();
+  if (!d) return "";
+  var n = normalizeDateInput(d);
+  return n === null ? d : n;
 }
 function openVolumeForm(s, v){
   var common = [];
@@ -1010,9 +1025,9 @@ function openVolumeForm(s, v){
     '</div></div>' +
     '<div class="two-col">' +
     '<div class="field"><label for="v-date">発売日</label>' +
-      '<input type="text" id="v-date" inputmode="numeric" value="' + esc(v.releaseDate) +
-      '" placeholder="2026-12-04" autocomplete="off" />' +
-      '<p class="hint">年月だけ（2026-12）でも大丈夫です。</p></div>' +
+      '<input type="text" id="v-date" value="' + esc(v.releaseDate) +
+      '" placeholder="2026-12-04" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />' +
+      '<p class="hint">「-」でも「/」でも入力できます（2026-12-04 / 2026/12/04）。年月だけ（2026-12）でも大丈夫です。</p></div>' +
     '<div class="field"><label for="v-code">コード（ISBNなど）</label>' +
       '<input type="text" id="v-code" inputmode="numeric" value="' + esc(v.code) +
       '" placeholder="978…" autocomplete="off" /></div>' +
@@ -1038,7 +1053,7 @@ function openVolumeForm(s, v){
     var dateRaw = $("#v-date").value.trim();
     var date = dateRaw === "" ? "" : normalizeDateInput(dateRaw);
     if (date === null){
-      toast("発売日は 2026-12-04 の形で入力してください");
+      toast("発売日は 2026-12-04 か 2026/12/04 の形で入力してください");
       $("#v-date").focus();
       return;
     }
@@ -1572,8 +1587,9 @@ function openBookConfirm(book){
     '<input type="number" id="bc-num" min="1" max="9999" inputmode="numeric" value="' +
     (book.volumeNum!= null? book.volumeNum: "") + '" placeholder="例：1" /></div>' +
     '<div class="field"><label for="bc-date">発売日</label>' +
-    '<input type="text" id="bc-date" inputmode="numeric" value="' + esc(book.releaseDate) +
-    '" placeholder="2026-12-04" autocomplete="off" /></div>' +
+    '<input type="text" id="bc-date" value="' + esc(book.releaseDate) +
+    '" placeholder="2026-12-04" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />' +
+    '<p class="hint">「-」でも「/」でも入力できます。年月だけでも大丈夫です。</p></div>' +
     '</div>' +
     '<div class="field"><label for="bc-label">出版社／レーベル</label>' +
     '<input type="text" id="bc-label" value="' + esc(book.label || book.publisher) +
@@ -1643,16 +1659,10 @@ function openBookConfirm(book){
       if (numRaw!== "" && (!isFinite(num) || num < 1 || num > 9999)){
         toast("巻数は1以上の数字で入力してください"); $("#bc-num").focus(); return;
       }
-      var date = $("#bc-date").value.trim().replace(/\//g, "-");
-      if (date &&!/^\d{4}(-\d{2}(-\d{2})?)?$/.test(date)){
-        toast("発売日は 2026-12-04 の形で入力してください"); $("#bc-date").focus(); return;
-      }
-      if (date.length >= 7){
-        var month = Number(date.slice(5, 7));
-        var day = date.length === 10? Number(date.slice(8, 10)): 1;
-        if (month < 1 || month > 12 || day < 1 || day > 31){
-          toast("発売日の月日を確認してください"); $("#bc-date").focus(); return;
-        }
+      var dateRaw = $("#bc-date").value.trim();
+      var date = dateRaw === "" ? "" : normalizeDateInput(dateRaw);
+      if (date === null){
+        toast("発売日は 2026-12-04 か 2026/12/04 の形で入力してください"); $("#bc-date").focus(); return;
       }
       var warn = duplicateWarning();
       if (warn &&!dupConfirmed){
